@@ -1,23 +1,45 @@
 package main
 
 import (
+	"encoding/binary"
 	"fmt"
 	"net"
 	"os"
 )
 
 func main() {
-	// You can use print statements as follows for debugging, they'll be visible when running tests.
-	fmt.Println("Logs from your program will appear here!")
+	// fmt.Println("Logs from your program will appear here!")
 
 	l, err := net.Listen("tcp", "0.0.0.0:9092")
 	if err != nil {
 		fmt.Println("Failed to bind to port 9092")
 		os.Exit(1)
 	}
-	_, err = l.Accept()
+	conn, err := l.Accept()
 	if err != nil {
 		fmt.Println("Error accepting connection: ", err.Error())
+		os.Exit(1)
+	}
+
+	messageSizeBytes := make([]byte, 4)
+	_, err = conn.Read(messageSizeBytes)
+	if err != nil {
+		fmt.Println("Error reading message size: ", err.Error())
+		os.Exit(1)
+	}
+
+	messageSize := binary.BigEndian.Uint32(messageSizeBytes)
+
+	response := make([]byte, 8)
+
+	// 4 bytes for message_size
+	binary.BigEndian.PutUint32(response[0:4], messageSize)
+	// 4 bytes for the header (correlation_id), hardcoded 7
+	binary.BigEndian.PutUint32(response[4:], 7)
+
+	_, err = conn.Write(response)
+	if err != nil {
+		fmt.Println("Error writing response: ", err.Error())
 		os.Exit(1)
 	}
 }
