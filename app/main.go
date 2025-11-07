@@ -21,21 +21,30 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Read message_size
 	messageSizeBytes := make([]byte, 4)
 	_, err = conn.Read(messageSizeBytes)
 	if err != nil {
 		fmt.Println("Error reading message size: ", err.Error())
 		os.Exit(1)
 	}
-
 	messageSize := binary.BigEndian.Uint32(messageSizeBytes)
+
+	// Read Header
+	headerBytes := make([]byte, 8)
+	_, err = conn.Read(headerBytes)
+	if err != nil {
+		fmt.Println("Error reading message size: ", err.Error())
+		os.Exit(1)
+	}
+	correlationId := binary.BigEndian.Uint32(headerBytes[4:])
 
 	response := make([]byte, 8)
 
 	// 4 bytes for message_size
 	binary.BigEndian.PutUint32(response[0:4], messageSize)
-	// 4 bytes for the header (correlation_id), hardcoded 7
-	binary.BigEndian.PutUint32(response[4:], 7)
+	// 4 bytes for the correlation_id
+	binary.BigEndian.PutUint32(response[4:], correlationId)
 
 	_, err = conn.Write(response)
 	if err != nil {
