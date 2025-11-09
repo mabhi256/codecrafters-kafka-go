@@ -12,9 +12,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const ApiVersionsKey uint16 = 18
-const DescribeTopicPartitionsKey uint16 = 75
-const metadataFilepath = "/tmp/kraft-combined-logs/__cluster_metadata-0/00000000000000000000.log"
+const API_VERSIONS_KEY uint16 = 18
+const DESCRIBE_TOPIC_PARTITIONS_KEY uint16 = 75
+const FETCH_KEY uint16 = 1
+const METADATA_FILEPATH = "/tmp/kraft-combined-logs/__cluster_metadata-0/00000000000000000000.log"
 
 var TOPICS map[string]uuid.UUID
 var PARTITIONS map[uuid.UUID][]PartitionRecord
@@ -53,7 +54,7 @@ func main() {
 	// fmt.Println()
 
 	// ignore if metadata file not found
-	metadataBytes, err := os.ReadFile(metadataFilepath)
+	metadataBytes, err := os.ReadFile(METADATA_FILEPATH)
 	if err == nil {
 		metaParser := NewMetadataParser(metadataBytes)
 		metadata := metaParser.Parse()
@@ -87,9 +88,9 @@ func handleRequest(conn net.Conn) {
 
 		var body *bytes.Buffer // Actually header+body, named body just for convenience
 		switch req.apiKey {
-		case ApiVersionsKey:
+		case API_VERSIONS_KEY:
 			body = createApiVersionBody(req)
-		case DescribeTopicPartitionsKey:
+		case DESCRIBE_TOPIC_PARTITIONS_KEY:
 			body = createDescribeTopicPartitionsResponse(req)
 		}
 
@@ -135,7 +136,7 @@ func readRequest(conn net.Conn) (*ApiRequest, error) {
 	_ = requestBytes[10+clientIdLength]
 
 	var topicRequest *TopicRequest
-	if apiKey == DescribeTopicPartitionsKey {
+	if apiKey == DESCRIBE_TOPIC_PARTITIONS_KEY {
 		topicRequest = getTopicReq(requestBytes[10+clientIdLength+1:])
 	}
 
@@ -196,19 +197,25 @@ func createApiVersionBody(req *ApiRequest) *bytes.Buffer {
 	binary.Write(body, binary.BigEndian, error_code)
 
 	// 1 byte for api_keys array length, n+1
-	body.WriteByte(3)
+	body.WriteByte(4)
 
 	// ApiVersions entry
-	binary.Write(body, binary.BigEndian, ApiVersionsKey) // api key (2 bytes)
-	binary.Write(body, binary.BigEndian, uint16(0))      // min_version (2 bytes)
-	binary.Write(body, binary.BigEndian, uint16(4))      // max_version (2 bytes)
-	body.WriteByte(0x00)                                 // Tag Buffer (1 byte)
+	binary.Write(body, binary.BigEndian, API_VERSIONS_KEY) // api key (2 bytes)
+	binary.Write(body, binary.BigEndian, uint16(0))        // min_version (2 bytes)
+	binary.Write(body, binary.BigEndian, uint16(4))        // max_version (2 bytes)
+	body.WriteByte(0x00)                                   // Tag Buffer (1 byte)
 
 	// DescribeTopicPartitions entry
-	binary.Write(body, binary.BigEndian, DescribeTopicPartitionsKey) // api key (2 bytes)
-	binary.Write(body, binary.BigEndian, uint16(0))                  // min_version (2 bytes)
-	binary.Write(body, binary.BigEndian, uint16(0))                  // max_version (2 bytes)
-	body.WriteByte(0x00)                                             // Tag Buffer (1 byte)
+	binary.Write(body, binary.BigEndian, DESCRIBE_TOPIC_PARTITIONS_KEY) // api key (2 bytes)
+	binary.Write(body, binary.BigEndian, uint16(0))                     // min_version (2 bytes)
+	binary.Write(body, binary.BigEndian, uint16(0))                     // max_version (2 bytes)
+	body.WriteByte(0x00)                                                // Tag Buffer (1 byte)
+
+	// Fetch entry
+	binary.Write(body, binary.BigEndian, FETCH_KEY)  // api key (2 bytes)
+	binary.Write(body, binary.BigEndian, uint16(0))  // min_version (2 bytes)
+	binary.Write(body, binary.BigEndian, uint16(16)) // max_version (2 bytes)
+	body.WriteByte(0x00)
 
 	binary.Write(body, binary.BigEndian, uint32(0)) // throttle_time_ms (4 bytes)
 	body.WriteByte(0x00)                            // Tag Buffer (1 byte)
@@ -256,10 +263,10 @@ func createDescribeTopicPartitionsResponse(req *ApiRequest) *bytes.Buffer {
 		body.Write(partitionLengthBytes) // unsigned varint, num of partitions + 1
 		if exists {
 			for _, partition := range partitions {
-				binary.Write(body, binary.BigEndian, uint16(0))             //  Partition Error Code
+				binary.Write(body, binary.BigEndian, uint16(0))             // Partition Error Code
 				binary.Write(body, binary.BigEndian, partition.PartitionID) // Partition Index (4-bytes)
-				binary.Write(body, binary.BigEndian, partition.LeaderID)    //  Leader ID (4-bytes)
-				binary.Write(body, binary.BigEndian, partition.LeaderEpoch) //  Leader Epoch (4-bytes)
+				binary.Write(body, binary.BigEndian, partition.LeaderID)    // Leader ID (4-bytes)
+				binary.Write(body, binary.BigEndian, partition.LeaderEpoch) // Leader Epoch (4-bytes)
 
 				// Replica Nodes
 				replicas := partition.ReplicaIDs
