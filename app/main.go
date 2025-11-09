@@ -7,10 +7,16 @@ import (
 	"io"
 	"net"
 	"os"
+
+	"github.com/google/uuid"
 )
 
 const ApiVersionsKey uint16 = 18
 const DescribeTopicPartitionsKey uint16 = 75
+const metadataFilepath = "/tmp/kraft-combined-logs/__cluster_metadata-0/00000000000000000000.log"
+
+var TOPICS map[string]uuid.UUID
+var PARTITIONS map[uuid.UUID][]PartitionRecord
 
 type ApiRequest struct {
 	apiKey        uint16
@@ -33,6 +39,27 @@ func main() {
 		fmt.Println("Failed to bind to port 9092")
 		os.Exit(1)
 	}
+
+	// conf := os.Args[1]
+	// fileBytes, err := os.ReadFile(conf)
+	// if err != nil {
+	// 	fmt.Println("Failed to read config file")
+	// 	os.Exit(1)
+	// }
+	// fmt.Println("----- Config -----")
+	// fmt.Println(string(fileBytes))
+	// fmt.Println("------------------")
+	// fmt.Println()
+
+	// ignore if metadata file not found
+	metadataBytes, err := os.ReadFile(metadataFilepath)
+	if err == nil {
+		metaParser := NewMetadataParser(metadataBytes)
+		metadata := metaParser.Parse()
+		TOPICS, PARTITIONS = getTopicsAndPartitions(metadata)
+	}
+	// fmt.Println("topics:", TOPICS)
+	// fmt.Println("partitions:", PARTITIONS)
 
 	for {
 		conn, err := l.Accept()
@@ -97,11 +124,8 @@ func readRequest(conn net.Conn) (*ApiRequest, error) {
 	apiKey := binary.BigEndian.Uint16(requestBytes[:2])
 	apiVersion := binary.BigEndian.Uint16(requestBytes[2:4])
 	correlationId := binary.BigEndian.Uint32(requestBytes[4:8])
-	fmt.Println("apiKey:", apiKey)
-	fmt.Println("apiVersion:", apiVersion)
 
 	clientIdLength := binary.BigEndian.Uint16(requestBytes[8:10])
-	fmt.Println("clientIdLength:", clientIdLength)
 
 	clientId := requestBytes[10 : 10+clientIdLength]
 	fmt.Println("clientId:", string(clientId))
@@ -202,28 +226,90 @@ func createDescribeTopicPartitionsResponse(req *ApiRequest) *bytes.Buffer {
 	//------ Body ------
 	binary.Write(body, binary.BigEndian, uint32(0)) // throttle_time_ms (4 bytes)
 
-	topics := req.topicRequest.topics
-	body.WriteByte(byte(len(topics) + 1)) // 1 byte for length of the topics array + 1
+	reqTopics := req.topicRequest.topics
+	arrayLengthBytes := encodeAsUnsignedVarint(len(reqTopics) + 1)
+	body.Write(arrayLengthBytes) // unsigned varint, num of the requested topics + 1
 
-	var error_code uint16 = 3 // UNKNOWN_TOPIC_OR_PARTITION
-	for _, topic := range topics {
+	var error_code uint16 = 0
+	for _, topicName := range reqTopics {
+		topicUUID, exists := TOPICS[topicName]
+		if !exists {
+			error_code = 3
+			topicUUID = uuid.Nil
+		}
 		binary.Write(body, binary.BigEndian, error_code) // 2 bytes for error_code
 
-		body.WriteByte(byte(len(topic) + 1)) // 1 byte for topic name length + 1
-		body.WriteString(topic)              // topic name itself
+		nameLengthBytes := encodeAsUnsignedVarint(len(topicName) + 1)
+		body.Write(nameLengthBytes) // unsigned varint, topic name length + 1
+		body.WriteString(topicName) // topic name itself
 
-		body.Write(make([]byte, 16)) // null 16-byte UUID
+		body.Write(topicUUID[:])
 
 		body.WriteByte(0x00) // 1 byte for isInternal boolean
-		body.WriteByte(0x01) // partitions for this topic + 1
+
+		// Partitions Array
+		partitions := PARTITIONS[topicUUID]
+		partitionLengthBytes := encodeAsUnsignedVarint(len(partitions) + 1)
+		body.Write(partitionLengthBytes) // unsigned varint, num of partitions + 1
+		if exists {
+			for _, partition := range partitions {
+				binary.Write(body, binary.BigEndian, uint16(0))             //  Partition Error Code
+				binary.Write(body, binary.BigEndian, partition.PartitionID) // Partition Index (4-bytes)
+				binary.Write(body, binary.BigEndian, partition.LeaderID)    //  Leader ID (4-bytes)
+				binary.Write(body, binary.BigEndian, partition.LeaderEpoch) //  Leader Epoch (4-bytes)
+
+				// Replica Nodes
+				replicas := partition.ReplicaIDs
+				replicaLengthBytes := encodeAsUnsignedVarint(len(replicas) + 1)
+				body.Write(replicaLengthBytes) // unsigned varint, num of replicas + 1
+				for _, replicaID := range replicas {
+					binary.Write(body, binary.BigEndian, replicaID) // Replica Node (4-bytes)
+				}
+
+				// ISR Nodes
+				isrIDs := partition.InSyncReplicaIDs
+				isrLengthBytes := encodeAsUnsignedVarint(len(isrIDs) + 1)
+				body.Write(isrLengthBytes) // unsigned varint, num of replicas + 1
+				for _, isrID := range isrIDs {
+					binary.Write(body, binary.BigEndian, isrID) // ISR Node (4-bytes)
+				}
+
+				// Tagged fields (not supported, just use 0)
+				body.WriteByte(0x00) // Eligible Leader Replica IDs
+				body.WriteByte(0x00) // Last Known ELRs
+				body.WriteByte(0x00) // Offline Replicas
+
+				body.WriteByte(0x00) // Tag Buffer (1 byte)
+			}
+		}
 
 		binary.Write(body, binary.BigEndian, uint32(0)) // Topic Authorized Operations (4 bytes)
 
 		body.WriteByte(0x00) // Tag Buffer (1 byte)
 	}
 
-	body.WriteByte(0xff) // Next Cursor (1 byte)
+	body.WriteByte(0xff) // Next Cursor (1 byte), null
 	body.WriteByte(0x00) // Tag Buffer (1 byte)
 
 	return body
+}
+
+//	130 = 0b10000010    // input
+//	0000001  0000010    // split to 7 bits
+//	0000010  0000001    // convert to little-endian
+//
+// 1_0000010  0_0000001  // add continuation bits.
+// 1000_0010  0000_0001  // bytes
+func encodeAsUnsignedVarint(num int) []byte {
+	var buf []byte
+
+	for num >= 0x80 {
+		bits := num & 0x7F  // last 7 bits
+		bits |= bits | 0x80 // add continuation bit
+		buf = append(buf, byte(bits))
+		num = num >> 7
+	}
+
+	buf = append(buf, byte(num)) // last byte without continuation bit
+	return buf
 }
