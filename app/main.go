@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -227,6 +228,8 @@ func createDescribeTopicPartitionsResponse(req *ApiRequest) *bytes.Buffer {
 	binary.Write(body, binary.BigEndian, uint32(0)) // throttle_time_ms (4 bytes)
 
 	reqTopics := req.topicRequest.topics
+	slices.Sort(reqTopics) // topics are sorted alphabetically by topic name
+
 	arrayLengthBytes := encodeAsUnsignedVarint(len(reqTopics) + 1)
 	body.Write(arrayLengthBytes) // unsigned varint, num of the requested topics + 1
 
