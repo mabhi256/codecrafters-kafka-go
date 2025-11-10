@@ -91,14 +91,16 @@ func handleRequest(conn net.Conn) {
 			reqBody := parser.ParseApiVersionsRequest()
 			fmt.Println("ApiVersions Request:", *reqBody)
 			response = createApiVersionBody(header.correlationID, header.apiVersion)
+
 		case DESCRIBE_TOPIC_PARTITIONS_KEY:
 			reqBody := parser.ParseDescribeTopicPartitionsRequest()
-			fmt.Println("DescribeTopicPartitions Request:", *reqBody)
-			response = createDescribeTopicPartitionsResponse(header.correlationID, reqBody.topics)
+			// fmt.Println("DescribeTopicPartitions Request:", *reqBody)
+			response = createDescribeTopicPartitionsResponse(header.correlationID, reqBody.Topics)
+
 		case FETCH_KEY:
 			reqBody := parser.ParseFetchRequest()
-			fmt.Println("Fetch Request:", *reqBody)
-			response = createFetchBody(header.correlationID, reqBody.sessionID)
+			// fmt.Println("Fetch Request:", reqBody)
+			response = createFetchBody(header.correlationID, reqBody.SessionID, reqBody.Topics)
 		}
 
 		binary.Write(conn, binary.BigEndian, uint32(response.Len()))
@@ -233,7 +235,7 @@ func createDescribeTopicPartitionsResponse(correlationId int32, reqTopics []stri
 	return body
 }
 
-func createFetchBody(correlationId int32, sessionID int32) *bytes.Buffer {
+func createFetchBody(correlationId int32, sessionID int32, topics []FetchTopicReq) *bytes.Buffer {
 	body := new(bytes.Buffer)
 
 	//------ Header ------
@@ -248,12 +250,34 @@ func createFetchBody(correlationId int32, sessionID int32) *bytes.Buffer {
 
 	binary.Write(body, binary.BigEndian, sessionID) // 2 bytes for session_id
 
-	numResponses := encodeAsUnsignedVarint(1)
-	body.Write(numResponses) // unsigned varint, num of req topics + 1
-	for range numResponses {
+	numTopics := encodeAsUnsignedVarint(len(topics) + 1)
+	body.Write(numTopics) // unsigned varint, num of req topics + 1
+	for _, topicReq := range topics {
+		body.Write(topicReq.TopicID[:])
 
+		numPartitions := encodeAsUnsignedVarint(len(topicReq.Partitions) + 1)
+		body.Write(numPartitions)
+		for _, partitionReq := range topicReq.Partitions {
+			binary.Write(body, binary.BigEndian, int32(partitionReq.PartitionIndex))
+
+			var partitionErrorCode uint16 = 0
+			_, exists := PARTITIONS[topicReq.TopicID]
+			if !exists {
+				partitionErrorCode = 100
+			}
+			binary.Write(body, binary.BigEndian, partitionErrorCode)
+
+			binary.Write(body, binary.BigEndian, int64(0)) // high_watermark
+			binary.Write(body, binary.BigEndian, int64(0)) // last_stable_offset
+			binary.Write(body, binary.BigEndian, int64(0)) // log_start_offset
+
+			body.WriteByte(0x00)                           // aborted_transactions null (1 byte)
+			body.WriteByte(0x00)                           // preferred_read_replica
+			body.WriteByte(0x00)                           // records null
+			binary.Write(body, binary.BigEndian, int32(0)) // tag buffer ? UNSIGNED_VARINT ?
+		}
+		body.WriteByte(0x00)
 	}
-
 	body.WriteByte(0x00) // Tag Buffer (1 byte)
 
 	return body

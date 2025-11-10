@@ -1,6 +1,10 @@
 package main
 
-import "github.com/google/uuid"
+import (
+	"encoding/json"
+
+	"github.com/google/uuid"
+)
 
 type ApiKey int16
 
@@ -36,8 +40,8 @@ func (p *Parser) ParseRequestHeader() *RequestHeader {
 // ----- ApiVersions -----
 
 type ApiVersionsRequest struct {
-	clientID      string // compact string
-	clientVersion string // compact string
+	ClientID      string // compact string
+	ClientVersion string // compact string
 	// tag buffer
 }
 
@@ -47,17 +51,17 @@ func (p *Parser) ParseApiVersionsRequest() *ApiVersionsRequest {
 	_ = p.consumeTags()
 
 	return &ApiVersionsRequest{
-		clientID:      clientID,
-		clientVersion: clientVersion,
+		ClientID:      clientID,
+		ClientVersion: clientVersion,
 	}
 }
 
 // ----- DescribeTopicPartitions -----
 
 type DescribeTopicPartitionsRequest struct {
-	topics             []string
-	respPartitionLimit int32
-	cursor             int8
+	Topics             []string
+	RespPartitionLimit int32
+	Cursor             int8
 	// tag buffer
 }
 
@@ -80,46 +84,52 @@ func (p *Parser) ParseDescribeTopicPartitionsRequest() *DescribeTopicPartitionsR
 	_ = p.consumeTags()
 
 	return &DescribeTopicPartitionsRequest{
-		topics:             topics,
-		respPartitionLimit: respPartitionLimit,
-		cursor:             cursor,
+		Topics:             topics,
+		RespPartitionLimit: respPartitionLimit,
+		Cursor:             cursor,
 	}
 }
 
 // ----- Fetch -----
 
 type FetchRequest struct {
-	maxWaitMS       int32
-	minBytes        int32
-	maxBytes        int32
-	isolationLevel  int8
-	sessionID       int32
-	sessionEpoch    int32
-	topics          []FetchTopicReq
-	forgottenTopics []FetchForgotTopicReq
-	rackID          string
+	MaxWaitMS       int32
+	MinBytes        int32
+	MaxBytes        int32
+	IsolationLevel  int8
+	SessionID       int32
+	SessionEpoch    int32
+	Topics          []FetchTopicReq
+	ForgottenTopics []FetchForgotTopicReq
+	RackID          string
 	// tag buffer
 }
 
+func (r *FetchRequest) String() string {
+	jsonData, _ := json.MarshalIndent(r, "", "  ")
+
+	return string(jsonData)
+}
+
 type FetchTopicReq struct {
-	topicID    uuid.UUID
-	partitions []FetchPartitionReq
+	TopicID    uuid.UUID
+	Partitions []FetchPartitionReq
 	// tag buffer
 }
 
 type FetchForgotTopicReq struct {
-	topicID    uuid.UUID
-	partitions []int32
+	TopicID    uuid.UUID
+	Partitions []int32
 	// tag buffer
 }
 
 type FetchPartitionReq struct {
-	partition          int32
-	currentLeaderEpoch int32
-	fetchOffset        int64
-	lastFetchedEpoch   int32
-	logStartOffset     int64
-	partitionMaxBytes  int32
+	PartitionIndex     int32
+	CurrentLeaderEpoch int32
+	FetchOffset        int64
+	LastFetchedEpoch   int32
+	LogStartOffset     int64
+	PartitionMaxBytes  int32
 	// tag buffer
 }
 
@@ -147,15 +157,15 @@ func (p *Parser) ParseFetchRequest() *FetchRequest {
 	_ = p.consumeTags()
 
 	return &FetchRequest{
-		maxWaitMS:       maxWaitMS,
-		minBytes:        minBytes,
-		maxBytes:        maxBytes,
-		isolationLevel:  isolationLevel,
-		sessionID:       sessionID,
-		sessionEpoch:    sessionEpoch,
-		topics:          topics,
-		forgottenTopics: forgottenTopics,
-		rackID:          rackID,
+		MaxWaitMS:       maxWaitMS,
+		MinBytes:        minBytes,
+		MaxBytes:        maxBytes,
+		IsolationLevel:  isolationLevel,
+		SessionID:       sessionID,
+		SessionEpoch:    sessionEpoch,
+		Topics:          topics,
+		ForgottenTopics: forgottenTopics,
+		RackID:          rackID,
 	}
 }
 
@@ -170,8 +180,8 @@ func (p *Parser) ParseFetchTopicReq() FetchTopicReq {
 	_ = p.consumeTags()
 
 	return FetchTopicReq{
-		topicID:    topicID,
-		partitions: partitions,
+		TopicID:    topicID,
+		Partitions: partitions,
 	}
 }
 
@@ -185,12 +195,12 @@ func (p *Parser) ParseFetchPartitionReq() FetchPartitionReq {
 	_ = p.consumeTags()
 
 	return FetchPartitionReq{
-		partition:          partition,
-		currentLeaderEpoch: currentLeaderEpoch,
-		fetchOffset:        fetchOffset,
-		lastFetchedEpoch:   lastFetchedEpoch,
-		logStartOffset:     logStartOffset,
-		partitionMaxBytes:  partitionMaxBytes,
+		PartitionIndex:     partition,
+		CurrentLeaderEpoch: currentLeaderEpoch,
+		FetchOffset:        fetchOffset,
+		LastFetchedEpoch:   lastFetchedEpoch,
+		LogStartOffset:     logStartOffset,
+		PartitionMaxBytes:  partitionMaxBytes,
 	}
 }
 
@@ -205,7 +215,7 @@ func (p *Parser) ParseFetchForgotTopicReq() FetchForgotTopicReq {
 	_ = p.consumeTags()
 
 	return FetchForgotTopicReq{
-		topicID:    topicID,
-		partitions: partitions,
+		TopicID:    topicID,
+		Partitions: partitions,
 	}
 }
