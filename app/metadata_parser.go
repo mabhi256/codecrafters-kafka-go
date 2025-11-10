@@ -1,10 +1,17 @@
 package main
 
 import (
-	"encoding/binary"
 	"fmt"
 
 	"github.com/google/uuid"
+)
+
+type RecordType int8
+
+const (
+	FEATURE_LEVEL_RECORD_TYPE RecordType = 12
+	TOPIC_RECORD_TYPE         RecordType = 2
+	PARTITION_RECORD_TYPE     RecordType = 3
 )
 
 type MetadataBatch struct {
@@ -38,9 +45,8 @@ type MetadataRecord struct {
 
 type FeatureLevelRecord struct {
 	FrameVersion      int8
-	Type              int8 // 12
+	Type              RecordType // 12
 	Version           int8
-	Namelength        uint64 // n+1
 	Name              string
 	FeatureLevel      int16
 	TaggedFieldsCount uint64
@@ -48,9 +54,8 @@ type FeatureLevelRecord struct {
 
 type TopicRecord struct {
 	FrameVersion      int8
-	Type              int8 // 2
+	Type              RecordType // 2
 	Version           int8
-	Namelength        uint64 // n+1
 	TopicName         string
 	TopicUUID         uuid.UUID
 	TaggedFieldsCount uint64
@@ -58,7 +63,7 @@ type TopicRecord struct {
 
 type PartitionRecord struct {
 	FrameVersion        int8
-	Type                int8 // 3
+	Type                RecordType // 3
 	Version             int8
 	PartitionID         int32
 	TopicUUID           uuid.UUID
@@ -76,126 +81,10 @@ type PartitionRecord struct {
 	TaggedFieldsCount   uint64
 }
 
-type MetadataParser struct {
-	metadata []byte
-	pos      int
-}
-
-func NewMetadataParser(metadata []byte) *MetadataParser {
-	return &MetadataParser{
-		metadata: metadata,
-		pos:      0,
-	}
-}
-
-func (p *MetadataParser) consumeByte() int8 {
-	if p.pos+1 > len(p.metadata) {
-		panic("Trying to read metadata beyond EOF")
-	}
-
-	value := p.metadata[p.pos]
-	p.pos++
-	return int8(value)
-}
-
-func (p *MetadataParser) consume2Bytes() int16 {
-	if p.pos+2 > len(p.metadata) {
-		panic("Trying to read metadata beyond EOF")
-	}
-
-	value := binary.BigEndian.Uint16(p.metadata[p.pos:])
-	p.pos += 2
-	return int16(value)
-}
-
-func (p *MetadataParser) consume4Bytes() int32 {
-	if p.pos+4 > len(p.metadata) {
-		panic("Trying to read metadata beyond EOF")
-	}
-
-	value := binary.BigEndian.Uint32(p.metadata[p.pos:])
-	p.pos += 4
-	return int32(value)
-}
-
-func (p *MetadataParser) consume8Bytes() int64 {
-	if p.pos+8 > len(p.metadata) {
-		panic("Trying to read metadata beyond EOF")
-	}
-
-	value := binary.BigEndian.Uint64(p.metadata[p.pos:])
-	p.pos += 8
-	return int64(value)
-}
-
-func (p *MetadataParser) consumeUUID() [16]byte {
-	if p.pos+16 > len(p.metadata) {
-		panic("Trying to read metadata beyond EOF")
-	}
-
-	value := uuid.UUID(p.metadata[p.pos : p.pos+16])
-	p.pos += 16
-	return value
-}
-
-func (p *MetadataParser) consumeString(n int) string {
-	if p.pos+16 > len(p.metadata) {
-		panic("Trying to read metadata beyond EOF")
-	}
-
-	value := string(p.metadata[p.pos : p.pos+n])
-	p.pos += n
-	return value
-}
-
-// 1000_0010 0000_0001 		// Original inputs.
-//  000_0010  000_0001		// Drop continuation bits.
-//  000_0001  000_0010		// Convert to big-endian.
-//      00000010000010		// Concatenate.
-//       128 + 2 = 130 		// Interpret as an unsigned 64-bit integer.
-
-const VARINT_CONTINUATION_MASK = 0x80 // 0b1000_0000
-const VARINT_VALUE_MASK = 0x7F        // 0b0111_1111
-
-// Little-Endian varint
-func (p *MetadataParser) consumeUnsignedVarint() uint64 {
-	var num uint64
-
-	for p.pos < len(p.metadata) {
-		curr := uint64(p.consumeByte())
-
-		value := curr & VARINT_VALUE_MASK
-
-		if num == 0 {
-			num = value
-		} else {
-			num = value<<7 | num
-		}
-
-		if (curr & VARINT_CONTINUATION_MASK) == 0 {
-			return num
-		}
-	}
-	panic("Invalid varint: Trying to read metadata beyond EOF")
-}
-
-// zig-zag encoding for signed varint
-// positive integer p is encoded as even, 2 * p
-// negative integer n is encoded as odd, 2 * |n| - 1
-func (p *MetadataParser) consumeSignedVarInt() int64 {
-	num := int64(p.consumeUnsignedVarint())
-
-	if num%2 == 0 {
-		return num / 2
-	}
-
-	return -(num + 1) / 2
-}
-
-func (p *MetadataParser) Parse() []MetadataBatch {
+func (p *Parser) ParseMetadata() []MetadataBatch {
 	var batches []MetadataBatch
 
-	for p.pos < len(p.metadata) {
+	for p.pos < len(p.data) {
 		baseOffset := p.consume8Bytes()
 		batchLength := p.consume4Bytes()
 		partitionLeaderEpoch := p.consume4Bytes()
@@ -221,7 +110,7 @@ func (p *MetadataParser) Parse() []MetadataBatch {
 			keyLength := p.consumeSignedVarInt()
 			var key []byte
 			if keyLength-1 > 0 {
-				key = p.metadata[p.pos : p.pos+int(keyLength)]
+				key = p.data[p.pos : p.pos+int(keyLength)]
 				p.pos += int(keyLength)
 			}
 
@@ -273,16 +162,15 @@ func (p *MetadataParser) Parse() []MetadataBatch {
 	return batches
 }
 
-func (p *MetadataParser) getRecordValue(valueLength int) any {
+func (p *Parser) getRecordValue(valueLength int) any {
 	startPos := p.pos
 	frameVersion := p.consumeByte()
-	recordType := p.consumeByte()
+	recordType := RecordType(p.consumeByte())
 	version := p.consumeByte()
 
 	switch recordType {
-	case 12:
-		nameLength := p.consumeUnsignedVarint() - 1
-		name := p.consumeString(int(nameLength))
+	case FEATURE_LEVEL_RECORD_TYPE:
+		name := p.consumeCompactString()
 		featLevel := p.consume2Bytes()
 		taggedFieldsCount := p.consumeUnsignedVarint()
 
@@ -290,15 +178,13 @@ func (p *MetadataParser) getRecordValue(valueLength int) any {
 			FrameVersion:      frameVersion,
 			Type:              recordType,
 			Version:           version,
-			Namelength:        nameLength,
 			Name:              name,
 			FeatureLevel:      featLevel,
 			TaggedFieldsCount: taggedFieldsCount,
 		}
 
-	case 2:
-		nameLength := p.consumeUnsignedVarint() - 1
-		topicName := p.consumeString(int(nameLength))
+	case TOPIC_RECORD_TYPE:
+		topicName := p.consumeCompactString()
 		topicUUID := p.consumeUUID()
 		taggedFieldsCount := p.consumeUnsignedVarint()
 
@@ -306,13 +192,12 @@ func (p *MetadataParser) getRecordValue(valueLength int) any {
 			FrameVersion:      frameVersion,
 			Type:              recordType,
 			Version:           version,
-			Namelength:        nameLength,
 			TopicName:         topicName,
 			TopicUUID:         topicUUID,
 			TaggedFieldsCount: taggedFieldsCount,
 		}
 
-	case 3:
+	case PARTITION_RECORD_TYPE:
 		partitionID := p.consume4Bytes()
 		topicUUID := p.consumeUUID()
 
@@ -388,12 +273,6 @@ func getTopicsAndPartitions(metadata []MetadataBatch) (map[string]uuid.UUID, map
 			case TopicRecord:
 				topics[value.TopicName] = value.TopicUUID
 			case PartitionRecord:
-				// _, exists := partitions[value.TopicUUID]
-
-				// if !exists {
-				// 	partitions[value.TopicUUID] = make([]PartitionRecord, 0)
-				// }
-
 				partitions[value.TopicUUID] = append(partitions[value.TopicUUID], value)
 			}
 		}
