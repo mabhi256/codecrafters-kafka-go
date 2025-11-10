@@ -1,20 +1,21 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"github.com/google/uuid"
 )
 
-type RecordType int8
+type RecordValueType int8
 
 const (
-	FEATURE_LEVEL_RECORD_TYPE RecordType = 12
-	TOPIC_RECORD_TYPE         RecordType = 2
-	PARTITION_RECORD_TYPE     RecordType = 3
+	FEATURE_LEVEL_RECORD_TYPE RecordValueType = 12
+	TOPIC_RECORD_TYPE         RecordValueType = 2
+	PARTITION_RECORD_TYPE     RecordValueType = 3
 )
 
-type MetadataBatch struct {
+type RecordBatch struct {
 	BaseOffset           int64
 	BatchLength          int32
 	PartitionLeaderEpoch int32
@@ -28,10 +29,10 @@ type MetadataBatch struct {
 	ProducerEpoch        int16
 	BaseSequence         int32
 	NumRecords           int32
-	Records              []MetadataRecord // n, not n+1
+	Records              []Record // n, not n+1
 }
 
-type MetadataRecord struct {
+type Record struct {
 	Length            int64
 	Attributes        int8
 	TimestampDelta    int64
@@ -40,49 +41,54 @@ type MetadataRecord struct {
 	Key               []byte
 	ValueLength       int64
 	Value             any // FeatureLevelRecord | TopicRecord | PartitionRecord
-	HeadersArrayCount uint64
+	HeadersArrayCount uint32
 }
 
-type FeatureLevelRecord struct {
+type FeatureLevelValue struct {
 	FrameVersion      int8
-	Type              RecordType // 12
+	Type              RecordValueType // 12
 	Version           int8
 	Name              string
 	FeatureLevel      int16
-	TaggedFieldsCount uint64
+	TaggedFieldsCount uint32
 }
 
-type TopicRecord struct {
+type TopicValue struct {
 	FrameVersion      int8
-	Type              RecordType // 2
+	Type              RecordValueType // 2
 	Version           int8
 	TopicName         string
 	TopicUUID         uuid.UUID
-	TaggedFieldsCount uint64
+	TaggedFieldsCount uint32
 }
 
-type PartitionRecord struct {
+type PartitionValue struct {
 	FrameVersion        int8
-	Type                RecordType // 3
+	Type                RecordValueType // 3
 	Version             int8
 	PartitionID         int32
 	TopicUUID           uuid.UUID
-	NumReplicas         uint64 // n+1
+	NumReplicas         uint32 // n+1
 	ReplicaIDs          []int32
-	NumInSyncReplicas   uint64 // n+1
+	NumInSyncReplicas   uint32 // n+1
 	InSyncReplicaIDs    []int32
-	NumRemovingReplicas uint64 // n+1
-	NumAddingReplicas   uint64 // n+1
+	NumRemovingReplicas uint32 // n+1
+	NumAddingReplicas   uint32 // n+1
 	LeaderID            int32  // replica ID of the leader
 	LeaderEpoch         int32
 	PartitionEpoch      int32
-	DirectoriesLength   uint64
+	DirectoriesLength   uint32
 	Directories         []uuid.UUID
-	TaggedFieldsCount   uint64
+	TaggedFieldsCount   uint32
 }
 
-func (p *Parser) ParseMetadata() []MetadataBatch {
-	var batches []MetadataBatch
+func (pr PartitionValue) String() string {
+	jsonData, _ := json.MarshalIndent(pr, "", "  ")
+	return string(jsonData)
+}
+
+func (p *Parser) ParseMetadata() []RecordBatch {
+	var batches []RecordBatch
 
 	for p.pos < len(p.data) {
 		baseOffset := p.consume8Bytes()
@@ -100,7 +106,7 @@ func (p *Parser) ParseMetadata() []MetadataBatch {
 
 		numRecords := p.consume4Bytes()
 
-		var records []MetadataRecord
+		var records []Record
 		for range numRecords {
 			recordLength := p.consumeSignedVarInt()
 			recordAttr := p.consumeByte()
@@ -118,7 +124,7 @@ func (p *Parser) ParseMetadata() []MetadataBatch {
 			value := p.getRecordValue(int(valueLength))
 			headersArrayCount := p.consumeUnsignedVarint()
 
-			record := MetadataRecord{
+			record := Record{
 				Length:            recordLength,
 				Attributes:        recordAttr,
 				TimestampDelta:    timestampDelta,
@@ -135,7 +141,7 @@ func (p *Parser) ParseMetadata() []MetadataBatch {
 			records = append(records, record)
 		}
 
-		meta := MetadataBatch{
+		meta := RecordBatch{
 			BaseOffset:           baseOffset,
 			BatchLength:          batchLength,
 			PartitionLeaderEpoch: partitionLeaderEpoch,
@@ -165,7 +171,7 @@ func (p *Parser) ParseMetadata() []MetadataBatch {
 func (p *Parser) getRecordValue(valueLength int) any {
 	startPos := p.pos
 	frameVersion := p.consumeByte()
-	recordType := RecordType(p.consumeByte())
+	recordType := RecordValueType(p.consumeByte())
 	version := p.consumeByte()
 
 	switch recordType {
@@ -174,7 +180,7 @@ func (p *Parser) getRecordValue(valueLength int) any {
 		featLevel := p.consume2Bytes()
 		taggedFieldsCount := p.consumeUnsignedVarint()
 
-		return FeatureLevelRecord{
+		return FeatureLevelValue{
 			FrameVersion:      frameVersion,
 			Type:              recordType,
 			Version:           version,
@@ -188,7 +194,7 @@ func (p *Parser) getRecordValue(valueLength int) any {
 		topicUUID := p.consumeUUID()
 		taggedFieldsCount := p.consumeUnsignedVarint()
 
-		return TopicRecord{
+		return TopicValue{
 			FrameVersion:      frameVersion,
 			Type:              recordType,
 			Version:           version,
@@ -230,7 +236,7 @@ func (p *Parser) getRecordValue(valueLength int) any {
 
 		taggedFieldsCount := p.consumeUnsignedVarint()
 
-		return PartitionRecord{
+		return PartitionValue{
 			FrameVersion:        frameVersion,
 			Type:                recordType,
 			Version:             version,
@@ -263,20 +269,22 @@ func (p *Parser) getRecordValue(valueLength int) any {
 	}
 }
 
-func getTopicsAndPartitions(metadata []MetadataBatch) (map[string]uuid.UUID, map[uuid.UUID][]PartitionRecord) {
-	topics := make(map[string]uuid.UUID)
-	partitions := make(map[uuid.UUID][]PartitionRecord)
+func getTopicsAndPartitions(metadata []RecordBatch) (map[string]uuid.UUID, map[uuid.UUID]string, map[uuid.UUID][]PartitionValue) {
+	topics1 := make(map[string]uuid.UUID)
+	topics2 := make(map[uuid.UUID]string)
+	partitions := make(map[uuid.UUID][]PartitionValue)
 
 	for _, batch := range metadata {
 		for _, record := range batch.Records {
 			switch value := record.Value.(type) {
-			case TopicRecord:
-				topics[value.TopicName] = value.TopicUUID
-			case PartitionRecord:
+			case TopicValue:
+				topics1[value.TopicName] = value.TopicUUID
+				topics2[value.TopicUUID] = value.TopicName
+			case PartitionValue:
 				partitions[value.TopicUUID] = append(partitions[value.TopicUUID], value)
 			}
 		}
 	}
 
-	return topics, partitions
+	return topics1, topics2, partitions
 }

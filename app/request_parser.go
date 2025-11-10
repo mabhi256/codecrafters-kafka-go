@@ -105,9 +105,8 @@ type FetchRequest struct {
 	// tag buffer
 }
 
-func (r *FetchRequest) String() string {
-	jsonData, _ := json.MarshalIndent(r, "", "  ")
-
+func (fr *FetchRequest) String() string {
+	jsonData, _ := json.MarshalIndent(fr, "", "  ")
 	return string(jsonData)
 }
 

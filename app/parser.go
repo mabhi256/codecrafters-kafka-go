@@ -78,11 +78,11 @@ const VARINT_CONTINUATION_MASK = 0x80 // 0b1000_0000
 const VARINT_VALUE_MASK = 0x7F        // 0b0111_1111
 
 // Little-Endian varint
-func (p *Parser) consumeUnsignedVarint() uint64 {
-	var num uint64
+func (p *Parser) consumeUnsignedVarint() uint32 {
+	var num uint32
 
 	for p.pos < len(p.data) {
-		curr := uint64(p.consumeByte())
+		curr := uint32(p.consumeByte())
 
 		value := curr & VARINT_VALUE_MASK
 
@@ -153,7 +153,7 @@ func (p *Parser) consumeCompactNullableString() *string {
 }
 
 type Tag struct {
-	TagID   uint64
+	TagID   uint32
 	TagData []byte
 }
 
@@ -171,4 +171,37 @@ func (p *Parser) consumeTags() []Tag {
 	}
 
 	return tags
+}
+
+func filterRecordBatchesByOffset(logData []byte, fetchOffset int64) []byte {
+	if len(logData) == 0 {
+		return logData
+	}
+
+	result := []byte{}
+	pos := 0
+
+	for pos < len(logData) {
+		if pos+12 > len(logData) {
+			break
+		}
+
+		// Read BaseOffset (first 8 bytes of RecordBatch)
+		baseOffset := int64(binary.BigEndian.Uint64(logData[pos : pos+8]))
+
+		// Read BatchLength (next 4 bytes)
+		batchLength := int32(binary.BigEndian.Uint32(logData[pos+8 : pos+12]))
+
+		// Total size: 8 (baseOffset) + 4 (batchLength) + batchLength
+		totalSize := 12 + int(batchLength)
+
+		// Include this batch only if baseOffset >= fetchOffset
+		if baseOffset >= fetchOffset {
+			result = append(result, logData[pos:pos+totalSize]...)
+		}
+
+		pos += totalSize
+	}
+
+	return result
 }

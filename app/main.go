@@ -14,8 +14,10 @@ import (
 
 const METADATA_FILEPATH = "/tmp/kraft-combined-logs/__cluster_metadata-0/00000000000000000000.log"
 
-var TOPICS map[string]uuid.UUID
-var PARTITIONS map[uuid.UUID][]PartitionRecord
+var TOPICS1 map[string]uuid.UUID
+var TOPICS2 map[uuid.UUID]string
+var PARTITIONS map[uuid.UUID][]PartitionValue
+var RECORD_BATCH_BYTES []byte
 
 func main() {
 	// fmt.Println("Logs from your program will appear here!")
@@ -26,25 +28,28 @@ func main() {
 		os.Exit(1)
 	}
 
-	// conf := os.Args[1]
-	// fileBytes, err := os.ReadFile(conf)
-	// if err != nil {
-	// 	fmt.Println("Failed to read config file")
-	// 	os.Exit(1)
+	// if len(os.Args) > 1 {
+	// 	conf := os.Args[1]
+	// 	fileBytes, err := os.ReadFile(conf)
+	// 	if err != nil {
+	// 		fmt.Println("Failed to read config file")
+	// 		os.Exit(1)
+	// 	}
+	// 	fmt.Println("----- Config -----")
+	// 	fmt.Println(string(fileBytes))
+	// 	fmt.Println("------------------")
+	// 	fmt.Println()
 	// }
-	// fmt.Println("----- Config -----")
-	// fmt.Println(string(fileBytes))
-	// fmt.Println("------------------")
-	// fmt.Println()
 
 	// ignore if metadata file not found
 	metadataBytes, err := os.ReadFile(METADATA_FILEPATH)
 	if err == nil {
 		parser := NewParser(metadataBytes)
 		data := parser.ParseMetadata()
-		TOPICS, PARTITIONS = getTopicsAndPartitions(data)
+		TOPICS1, TOPICS2, PARTITIONS = getTopicsAndPartitions(data)
 	}
-	// fmt.Println("topics:", TOPICS)
+	// fmt.Print(hex.Dump(metadataBytes))
+	// fmt.Println("topics:", TOPICS1)
 	// fmt.Println("partitions:", PARTITIONS)
 
 	for {
@@ -172,7 +177,7 @@ func createDescribeTopicPartitionsResponse(correlationId int32, reqTopics []stri
 	body.Write(arrayLengthBytes) // unsigned varint, num of the requested topics + 1
 
 	for _, topicName := range reqTopics {
-		topicUUID, exists := TOPICS[topicName]
+		topicUUID, exists := TOPICS1[topicName]
 		var error_code uint16 = 0
 		if !exists {
 			error_code = 3
@@ -261,7 +266,7 @@ func createFetchBody(correlationId int32, sessionID int32, topics []FetchTopicRe
 			binary.Write(body, binary.BigEndian, int32(partitionReq.PartitionIndex))
 
 			var partitionErrorCode uint16 = 0
-			_, exists := PARTITIONS[topicReq.TopicID]
+			topicName, exists := TOPICS2[topicReq.TopicID]
 			if !exists {
 				partitionErrorCode = 100
 			}
@@ -271,12 +276,29 @@ func createFetchBody(correlationId int32, sessionID int32, topics []FetchTopicRe
 			binary.Write(body, binary.BigEndian, int64(0)) // last_stable_offset
 			binary.Write(body, binary.BigEndian, int64(0)) // log_start_offset
 
-			body.WriteByte(0x00)                           // aborted_transactions null (1 byte)
-			body.WriteByte(0x00)                           // preferred_read_replica
-			body.WriteByte(0x00)                           // records null
-			binary.Write(body, binary.BigEndian, int32(0)) // tag buffer ? UNSIGNED_VARINT ?
+			body.WriteByte(0x00) // aborted_transactions null (1 byte)
+			body.WriteByte(0x00) // preferred_read_replica
+
+			var recordBytes []byte
+			var err error
+			if exists {
+				logFilepath := fmt.Sprintf("/tmp/kraft-combined-logs/%s-%d/00000000000000000000.log", topicName, partitionReq.PartitionIndex)
+				recordBytes, err = os.ReadFile(logFilepath)
+				if err != nil {
+					fmt.Println("Failed to read log file")
+					os.Exit(1)
+				}
+				// fmt.Print(hex.Dump(recordBytes))
+			}
+
+			binary.Write(body, binary.BigEndian, int32(len(recordBytes)+1))
+			if len(recordBytes) > 0 {
+				body.Write(recordBytes)
+			}
+
+			body.WriteByte(0x00) // Tag Buffer (1 byte)
 		}
-		body.WriteByte(0x00)
+		body.WriteByte(0x00) // Tag Buffer (1 byte)
 	}
 	body.WriteByte(0x00) // Tag Buffer (1 byte)
 
