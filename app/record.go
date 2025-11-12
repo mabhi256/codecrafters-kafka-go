@@ -35,6 +35,45 @@ type RecordBatch struct {
 	Records              []Record // n, not n+1
 }
 
+func parseRecordBatch(buf *bytes.Buffer, isMetadata bool) RecordBatch {
+	var batch RecordBatch
+
+	if err := binary.Read(buf, binary.BigEndian, &batch.BaseOffset); err != nil {
+		fmt.Println("Error reading BaseOffset:", err)
+		return batch
+	}
+	binary.Read(buf, binary.BigEndian, &batch.BatchLength)
+	binary.Read(buf, binary.BigEndian, &batch.PartitionLeaderEpoch)
+	binary.Read(buf, binary.BigEndian, &batch.MagicByte)
+	binary.Read(buf, binary.BigEndian, &batch.CRC)
+	binary.Read(buf, binary.BigEndian, &batch.Attributes)
+	binary.Read(buf, binary.BigEndian, &batch.LastOffsetDelta)
+	binary.Read(buf, binary.BigEndian, &batch.BaseTimestamp)
+	binary.Read(buf, binary.BigEndian, &batch.MaxTimestamp)
+	binary.Read(buf, binary.BigEndian, &batch.ProducerID)
+	binary.Read(buf, binary.BigEndian, &batch.ProducerEpoch)
+	binary.Read(buf, binary.BigEndian, &batch.BaseSequence)
+
+	binary.Read(buf, binary.BigEndian, &batch.RecordsCount)
+	for range batch.RecordsCount {
+		rec := parseRecord(buf, isMetadata)
+		batch.Records = append(batch.Records, rec)
+	}
+
+	return batch
+}
+
+func parseRecordBatchArray(buf *bytes.Buffer, isMetadata bool) []RecordBatch {
+	var batches []RecordBatch
+
+	for buf.Len() > 0 {
+		rb := parseRecordBatch(buf, isMetadata)
+		batches = append(batches, rb)
+	}
+
+	return batches
+}
+
 type Record struct {
 	Length         int64
 	Attributes     int8
@@ -48,14 +87,41 @@ type Record struct {
 	Headers        []RecordHeader
 }
 
-type RecordHeader struct {
-	KeyLength   int64
-	Key         string
-	ValueLength int64
-	Value       []byte
+func parseRecord(buf *bytes.Buffer, isMetadata bool) Record {
+	var rec Record
+
+	rec.Length, _ = binary.ReadVarint(buf)
+	binary.Read(buf, binary.BigEndian, rec.Attributes)
+	rec.TimestampDelta, _ = binary.ReadVarint(buf)
+	rec.OffsetDelta, _ = binary.ReadVarint(buf)
+
+	rec.KeyLength, _ = binary.ReadVarint(buf)
+	if rec.KeyLength > 0 {
+		rec.Key = make([]byte, rec.KeyLength)
+		io.ReadFull(buf, rec.Key)
+	}
+
+	rec.ValueLength, _ = binary.ReadVarint(buf)
+	if rec.ValueLength > 0 {
+		if isMetadata {
+			rec.Value = parseRecordValue(buf)
+		} else {
+			value := make([]byte, rec.ValueLength)
+			io.ReadFull(buf, value)
+			rec.Value = string(value)
+		}
+	}
+
+	rec.HeadersCount, _ = binary.ReadVarint(buf)
+	for range rec.HeadersCount {
+		header := parseRecordHeader(buf)
+		rec.Headers = append(rec.Headers, header)
+	}
+
+	return rec
 }
 
-type FeatureLevelValue struct {
+type FeatureLevelRecord struct {
 	FrameVersion int8
 	Type         RecordType // 12
 	Version      int8
@@ -98,76 +164,7 @@ func (pr PartitionRecord) String() string {
 	return string(jsonData)
 }
 
-func parseRecordBatchArray(buf *bytes.Buffer, isMetadata bool) []RecordBatch {
-	var batches []RecordBatch
-	for buf.Len() > 0 {
-		rb := parseRecordBatch(buf, isMetadata)
-		batches = append(batches, rb)
-	}
-
-	return batches
-}
-
-func parseRecordBatch(buf *bytes.Buffer, isMetadata bool) RecordBatch {
-	var batch RecordBatch
-
-	binary.Read(buf, binary.BigEndian, &batch.BaseOffset)
-	binary.Read(buf, binary.BigEndian, &batch.BatchLength)
-	binary.Read(buf, binary.BigEndian, &batch.PartitionLeaderEpoch)
-	binary.Read(buf, binary.BigEndian, &batch.MagicByte)
-	binary.Read(buf, binary.BigEndian, &batch.CRC)
-	binary.Read(buf, binary.BigEndian, &batch.Attributes)
-	binary.Read(buf, binary.BigEndian, &batch.LastOffsetDelta)
-	binary.Read(buf, binary.BigEndian, &batch.BaseTimestamp)
-	binary.Read(buf, binary.BigEndian, &batch.MaxTimestamp)
-	binary.Read(buf, binary.BigEndian, &batch.ProducerID)
-	binary.Read(buf, binary.BigEndian, &batch.ProducerEpoch)
-	binary.Read(buf, binary.BigEndian, &batch.BaseSequence)
-
-	binary.Read(buf, binary.BigEndian, &batch.RecordsCount)
-	for range batch.RecordsCount {
-		rec := parseRecord(buf, isMetadata)
-		batch.Records = append(batch.Records, rec)
-	}
-
-	return batch
-}
-
-func parseRecord(buf *bytes.Buffer, isMetadata bool) Record {
-	var rec Record
-
-	rec.Length, _ = binary.ReadVarint(buf)
-	binary.Read(buf, binary.BigEndian, rec.Attributes)
-	rec.TimestampDelta, _ = binary.ReadVarint(buf)
-	rec.OffsetDelta, _ = binary.ReadVarint(buf)
-
-	rec.KeyLength, _ = binary.ReadVarint(buf)
-	if rec.KeyLength > 0 {
-		rec.Key = make([]byte, rec.KeyLength)
-		io.ReadFull(buf, rec.Key)
-	}
-
-	rec.ValueLength, _ = binary.ReadVarint(buf)
-	if rec.ValueLength > 0 {
-		if isMetadata {
-			rec.Value = parseMetadataRecordValue(buf)
-		} else {
-			value := make([]byte, rec.ValueLength)
-			io.ReadFull(buf, value)
-			rec.Value = string(value)
-		}
-	}
-
-	rec.HeadersCount, _ = binary.ReadVarint(buf)
-	for range rec.HeadersCount {
-		header := parseRecordHeader(buf)
-		rec.Headers = append(rec.Headers, header)
-	}
-
-	return rec
-}
-
-func parseMetadataRecordValue(buf *bytes.Buffer) any {
+func parseRecordValue(buf *bytes.Buffer) any {
 	// startLen := buf.Len()
 	var frameVersion, recordType, version int8
 
@@ -178,7 +175,7 @@ func parseMetadataRecordValue(buf *bytes.Buffer) any {
 	recType := RecordType(recordType)
 	switch recType {
 	case FEATURE_LEVEL_RECORD_TYPE:
-		value := FeatureLevelValue{
+		value := FeatureLevelRecord{
 			FrameVersion: frameVersion,
 			Type:         recType,
 			Version:      version,
@@ -266,6 +263,13 @@ func parseMetadataRecordValue(buf *bytes.Buffer) any {
 	}
 }
 
+type RecordHeader struct {
+	KeyLength   int64
+	Key         string
+	ValueLength int64
+	Value       []byte
+}
+
 func parseRecordHeader(buf *bytes.Buffer) RecordHeader {
 	var header RecordHeader
 
@@ -284,6 +288,8 @@ func parseRecordHeader(buf *bytes.Buffer) RecordHeader {
 
 	return header
 }
+
+// -------
 
 func getTopicsAndPartitions(metadata []RecordBatch) (map[string]uuid.UUID, map[uuid.UUID]string, map[uuid.UUID]map[int32]PartitionRecord) {
 	topics1 := make(map[string]uuid.UUID)

@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"os"
 )
 
 type ProduceRequest struct {
@@ -50,7 +51,6 @@ func parseProduceTopicReq(buf *bytes.Buffer) *ProduceTopicReq {
 	topic.Name = parseCompactString(buf)
 
 	partitionCount, _ := binary.ReadUvarint(buf)
-	fmt.Println("partitionCount:", partitionCount-1)
 	for range partitionCount - 1 {
 		partition := parseProducePartitionReq(buf)
 		topic.Partitions = append(topic.Partitions, *partition)
@@ -62,9 +62,10 @@ func parseProduceTopicReq(buf *bytes.Buffer) *ProduceTopicReq {
 }
 
 type ProducePartitionReq struct {
-	PartitionID int32
-	Records     []RecordBatch // COMPACT_RECORDS
-	Tags        []Tag
+	PartitionID  int32
+	Records      []RecordBatch // COMPACT_RECORDS
+	RecordsBytes []byte
+	Tags         []Tag
 }
 
 func parseProducePartitionReq(buf *bytes.Buffer) *ProducePartitionReq {
@@ -72,9 +73,14 @@ func parseProducePartitionReq(buf *bytes.Buffer) *ProducePartitionReq {
 
 	binary.Read(buf, binary.BigEndian, &partition.PartitionID)
 
-	recordsLength, _ := binary.ReadUvarint(buf)
-	if recordsLength > 0 {
-		partition.Records = parseRecordBatchArray(buf, false)
+	recordsSize, _ := binary.ReadUvarint(buf)
+	if recordsSize-1 > 0 {
+		partition.RecordsBytes = make([]byte, recordsSize-1)
+		buf.Read(partition.RecordsBytes)
+
+		// fmt.Println(hex.Dump(partition.RecordsBytes))
+		newBuffer := bytes.NewBuffer(partition.RecordsBytes)
+		partition.Records = parseRecordBatchArray(newBuffer, false)
 	}
 
 	partition.Tags = parseTagArray(buf)
@@ -169,14 +175,26 @@ func createProduceResponse(correlationId int32, req *ProduceRequest) *bytes.Buff
 			// var partitionRecord PartitionRecord
 			var partitionExists bool
 			if !topicExists {
+				fmt.Println("----- Topic Doesn't Exist -----")
 				partitionRes.ErrorCode = UNKNOWN_TOPIC_OR_PARTITION
 			} else {
 				_, partitionExists = PartitionMap[topicID][pr.PartitionID]
 				if !partitionExists {
+					fmt.Println("----- Partition Doesn't Exist -----")
 					partitionRes.ErrorCode = UNKNOWN_TOPIC_OR_PARTITION
 				} else {
 					partitionRes.BaseOffset = 0
 					partitionRes.LogStartOffset = 0
+
+					// Write to partition log
+					filePath := fmt.Sprintf("%s/%s-%d/%s", LOG_DIR, tr.Name, pr.PartitionID, LOG_FILEPATH)
+					file, err := os.OpenFile(filePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0666)
+					if err != nil {
+						panic(err.Error())
+					}
+					defer file.Close()
+
+					file.Write(pr.RecordsBytes)
 				}
 			}
 			// partitionRes.Tags = nil

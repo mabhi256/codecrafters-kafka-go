@@ -226,8 +226,7 @@ func createFetchResponse(correlationId int32, req *FetchRequest) *bytes.Buffer {
 			// partitionRes.PreferredReadReplica = 0
 
 			if exists {
-				logDir := fmt.Sprintf("/tmp/kraft-combined-logs/%s-%d", topicName, pr.PartitionID)
-				logFilepath := logDir + "/00000000000000000000.log"
+				logFilepath := fmt.Sprintf("%s/%s-%d/%s", LOG_DIR, topicName, pr.PartitionID, LOG_FILEPATH)
 				partitionRes.Records, _ = os.ReadFile(logFilepath)
 				// fmt.Print(hex.Dump(recordBytes))
 			}

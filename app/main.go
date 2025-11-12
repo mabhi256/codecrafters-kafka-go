@@ -11,7 +11,10 @@ import (
 	"github.com/google/uuid"
 )
 
-const METADATA_FILEPATH = "/tmp/kraft-combined-logs/__cluster_metadata-0/00000000000000000000.log"
+const LOG_DIR = "/tmp/kraft-combined-logs"
+const METADATA_DIR = LOG_DIR + "/__cluster_metadata-0"
+const LOG_FILEPATH = "00000000000000000000.log"
+const METADATA_LOG_FILEPATH = METADATA_DIR + "/" + LOG_FILEPATH
 
 var TopicNameMap map[string]uuid.UUID
 var TopicIDMap map[uuid.UUID]string
@@ -47,17 +50,19 @@ func main() {
 	// }
 
 	// ignore if metadata file not found
-	metadataBytes, err := os.ReadFile(METADATA_FILEPATH)
+	metadataBytes, err := os.ReadFile(METADATA_LOG_FILEPATH)
 	if err == nil {
 		buf := bytes.NewBuffer(metadataBytes)
 		data := parseRecordBatchArray(buf, true)
 		TopicNameMap, TopicIDMap, PartitionMap = getTopicsAndPartitions(data)
 
+		// fmt.Println("METADATA")
 		// fmt.Print(hex.Dump(metadataBytes))
+		// fmt.Println()
 		// jsonData, _ := json.MarshalIndent(data, "", "  ")
 		// fmt.Println("metadata:", string(jsonData))
-		// fmt.Println("topics:", TOPICS1)
-		// fmt.Println("partitions:", PARTITIONS)
+		// fmt.Println("topics:", TopicNameMap)
+		// fmt.Println("partitions:", PartitionMap)
 	}
 
 	for {
