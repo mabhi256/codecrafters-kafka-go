@@ -174,6 +174,9 @@ func createProduceResponse(correlationId int32, req *ProduceRequest) *bytes.Buff
 				_, partitionExists = PartitionMap[topicID][pr.PartitionID]
 				if !partitionExists {
 					partitionRes.ErrorCode = UNKNOWN_TOPIC_OR_PARTITION
+				} else {
+					partitionRes.BaseOffset = 0
+					partitionRes.LogStartOffset = 0
 				}
 			}
 			// partitionRes.Tags = nil
