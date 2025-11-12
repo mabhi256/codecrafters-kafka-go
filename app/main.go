@@ -123,31 +123,3 @@ func handleRequest(conn net.Conn) {
 		}
 	}
 }
-
-//	130 = 0b10000010    // input
-//	0000001  0000010    // split to 7 bits
-//	0000010  0000001    // convert to little-endian
-//
-// 1_0000010  0_0000001  // add continuation bits.
-// 1000_0010  0000_0001  // bytes
-func encodeUVarint(num int) []byte {
-	var buf []byte
-
-	for num >= 0x80 {
-		// bits := num & 0x7F  // last 7 bits
-		// bits |= bits | 0x80 // add continuation bit
-		// buf = append(buf, byte(bits))
-		buf = append(buf, byte(num)|0x80)
-		num = num >> 7
-	}
-
-	buf = append(buf, byte(num)) // last byte without continuation bit
-	return buf
-}
-
-func encodeVarint(num int) []byte {
-	if num > 0 {
-		return encodeUVarint(2 * num)
-	}
-	return encodeUVarint(-2*num - 1)
-}

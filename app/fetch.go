@@ -20,7 +20,7 @@ type FetchRequest struct {
 	Topics          []FetchTopicReq
 	ForgottenTopics []FetchForgotTopicReq
 	RackID          string
-	// tag buffer
+	Tags            []Tag
 }
 
 func (fr *FetchRequest) String() string {
@@ -31,13 +31,13 @@ func (fr *FetchRequest) String() string {
 type FetchTopicReq struct {
 	TopicID    uuid.UUID
 	Partitions []FetchPartitionReq
-	// tag buffer
+	Tags       []Tag
 }
 
 type FetchForgotTopicReq struct {
 	TopicID    uuid.UUID
 	Partitions []int32
-	// tag buffer
+	Tags       []Tag
 }
 
 type FetchPartitionReq struct {
@@ -47,7 +47,7 @@ type FetchPartitionReq struct {
 	LastFetchedEpoch   int32
 	LogStartOffset     int64
 	PartitionMaxBytes  int32
-	// tag buffer
+	Tags               []Tag
 }
 
 func parseFetchRequest(buf *bytes.Buffer) *FetchRequest {
@@ -73,7 +73,7 @@ func parseFetchRequest(buf *bytes.Buffer) *FetchRequest {
 	}
 
 	request.RackID = parseCompactString(buf)
-	_ = parseTagArray(buf)
+	request.Tags = parseTagArray(buf)
 
 	return &request
 }
@@ -89,7 +89,7 @@ func parseFetchTopicReq(buf *bytes.Buffer) FetchTopicReq {
 		topic.Partitions = append(topic.Partitions, partition)
 	}
 
-	_ = parseTagArray(buf)
+	topic.Tags = parseTagArray(buf)
 	return topic
 }
 
@@ -103,7 +103,7 @@ func parseFetchPartitionReq(buf *bytes.Buffer) FetchPartitionReq {
 	binary.Read(buf, binary.BigEndian, &partition.LogStartOffset)
 	binary.Read(buf, binary.BigEndian, &partition.PartitionMaxBytes)
 
-	_ = parseTagArray(buf)
+	partition.Tags = parseTagArray(buf)
 	return partition
 }
 
@@ -119,7 +119,7 @@ func parseFetchForgotTopicReq(buf *bytes.Buffer) FetchForgotTopicReq {
 		topic.Partitions = append(topic.Partitions, partitionIdx)
 	}
 
-	_ = parseTagArray(buf)
+	topic.Tags = parseTagArray(buf)
 	return topic
 }
 

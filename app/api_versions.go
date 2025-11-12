@@ -8,9 +8,10 @@ import (
 type ApiKey int16
 
 const (
+	PRODUCE_KEY                   ApiKey = 0
+	FETCH_KEY                     ApiKey = 1
 	API_VERSIONS_KEY              ApiKey = 18
 	DESCRIBE_TOPIC_PARTITIONS_KEY ApiKey = 75
-	FETCH_KEY                     ApiKey = 1
 )
 
 type ApiVersionsRequest struct {
@@ -76,11 +77,11 @@ func createApiVersionResponse(correlationId int32, apiVersion int16) *bytes.Buff
 	}
 
 	apis := []*Api{
-		{ApiKey: API_VERSIONS_KEY, MinVersion: 0, MaxVersion: 4}}
-	apis = append(apis,
-		&Api{ApiKey: DESCRIBE_TOPIC_PARTITIONS_KEY, MinVersion: 0, MaxVersion: 0})
-	apis = append(apis,
-		&Api{ApiKey: FETCH_KEY, MinVersion: 0, MaxVersion: 16})
+		{ApiKey: API_VERSIONS_KEY, MinVersion: 0, MaxVersion: 4},
+		{ApiKey: DESCRIBE_TOPIC_PARTITIONS_KEY, MinVersion: 0, MaxVersion: 0},
+		{ApiKey: FETCH_KEY, MinVersion: 0, MaxVersion: 16},
+		{ApiKey: PRODUCE_KEY, MinVersion: 0, MaxVersion: 11},
+	}
 
 	response := ApiVersionsResponse{
 		ErrorCode: errorCode,

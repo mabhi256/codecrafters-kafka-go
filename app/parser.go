@@ -4,7 +4,8 @@ import (
 	"encoding/binary"
 )
 
-// This file is now obsolete.
+// This file is now obsolete. We now use inbuilt bytes.buffer which allows us to
+// both read and right correct number of bytes, including varint
 type Parser struct {
 	data []byte
 	pos  int
@@ -36,6 +37,48 @@ func (p *Parser) Consume2Bytes() int16 {
 	p.pos += 2
 	return int16(value)
 }
+
+func (p *Parser) ParseString(n int) string {
+	if p.pos+n > len(p.data) {
+		panic("Trying to read metadata beyond EOF")
+	}
+
+	value := string(p.data[p.pos : p.pos+n])
+	p.pos += n
+	return value
+}
+
+func (p *Parser) ConsumeString() string {
+	n := int(p.Consume2Bytes())
+	return p.ParseString(n)
+}
+
+func (p *Parser) ConsumeNullableString() *string {
+	n := int(p.Consume2Bytes())
+
+	if n > 0 {
+		value := p.ParseString(n)
+		return &value
+	}
+	return nil
+}
+
+func (p *Parser) ConsumeCompactString() string {
+	n := int(p.ConsumeUnsignedVarint()) - 1
+	return p.ParseString(n)
+}
+
+func (p *Parser) ConsumeCompactNullableString() *string {
+	n := int(p.ConsumeUnsignedVarint()) - 1
+
+	if n > 0 {
+		value := p.ParseString(n)
+		return &value
+	}
+	return nil
+}
+
+// ------ VARINT ------
 
 // 1000_0010 0000_0001 		// Original inputs.
 //  000_0010  000_0001		// Drop continuation bits.
@@ -78,42 +121,32 @@ func (p *Parser) ConsumeSignedVarInt() int64 {
 	return -(num + 1) / 2
 }
 
-func (p *Parser) ParseString(n int) string {
-	if p.pos+n > len(p.data) {
-		panic("Trying to read metadata beyond EOF")
+// ---------
+
+//	130 = 0b10000010    // input
+//	0000001  0000010    // split to 7 bits
+//	0000010  0000001    // convert to little-endian
+//
+// 1_0000010  0_0000001  // add continuation bits.
+// 1000_0010  0000_0001  // bytes
+func EncodeUvarint(num int) []byte {
+	var buf []byte
+
+	for num >= 0x80 {
+		// bits := num & 0x7F  // last 7 bits
+		// bits |= bits | 0x80 // add continuation bit
+		// buf = append(buf, byte(bits))
+		buf = append(buf, byte(num)|0x80)
+		num = num >> 7
 	}
 
-	value := string(p.data[p.pos : p.pos+n])
-	p.pos += n
-	return value
+	buf = append(buf, byte(num)) // last byte without continuation bit
+	return buf
 }
 
-func (p *Parser) ConsumeString() string {
-	n := int(p.Consume2Bytes())
-	return p.ParseString(n)
-}
-
-func (p *Parser) ConsumeNullableString() *string {
-	n := int(p.Consume2Bytes())
-
-	if n > 0 {
-		value := p.ParseString(n)
-		return &value
+func EncodeVarint(num int) []byte {
+	if num > 0 {
+		return EncodeUvarint(2 * num)
 	}
-	return nil
-}
-
-func (p *Parser) ConsumeCompactString() string {
-	n := int(p.ConsumeUnsignedVarint()) - 1
-	return p.ParseString(n)
-}
-
-func (p *Parser) ConsumeCompactNullableString() *string {
-	n := int(p.ConsumeUnsignedVarint()) - 1
-
-	if n > 0 {
-		value := p.ParseString(n)
-		return &value
-	}
-	return nil
+	return EncodeUvarint(-2*num - 1)
 }
