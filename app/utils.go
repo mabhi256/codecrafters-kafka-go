@@ -18,19 +18,39 @@ func parseString(buf *bytes.Buffer) string {
 	return string(value)
 }
 
-func parseCompactString(buf *bytes.Buffer) string {
+func parseCompactNullableString(buf *bytes.Buffer) *string {
+	var str string
 	n, err := binary.ReadUvarint(buf)
-	if err != nil || n <= 1 {
-		return ""
-	}
-
-	value := make([]byte, n-1)
-	_, err = io.ReadFull(buf, value)
 	if err != nil {
-		return ""
+		panic(err.Error())
+	}
+	if n == 0 {
+		return nil
+	}
+	if n == 1 {
+		return &str
+	}
+	if n > 32768 { // Kafka's 32KB limit for compact strings
+		panic("compact string exceeds 32KB limit")
 	}
 
-	return string(value)
+	strBytes := make([]byte, n-1)
+	_, err = io.ReadFull(buf, strBytes)
+	if err != nil {
+		panic(err.Error())
+	}
+
+	str = string(strBytes)
+	return &str
+}
+
+func parseCompactString(buf *bytes.Buffer) string {
+	value := parseCompactNullableString(buf)
+	if value == nil {
+		panic("Unexpected null in non-nullable compact string")
+	}
+
+	return *value
 }
 
 func parseUUID(buf *bytes.Buffer) uuid.UUID {

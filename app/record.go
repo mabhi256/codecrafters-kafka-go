@@ -10,12 +10,12 @@ import (
 	"github.com/google/uuid"
 )
 
-type RecordValueType int8
+type RecordType int8
 
 const (
-	FEATURE_LEVEL_RECORD_TYPE RecordValueType = 12
-	TOPIC_RECORD_TYPE         RecordValueType = 2
-	PARTITION_RECORD_TYPE     RecordValueType = 3
+	FEATURE_LEVEL_RECORD_TYPE RecordType = 12
+	TOPIC_RECORD_TYPE         RecordType = 2
+	PARTITION_RECORD_TYPE     RecordType = 3
 )
 
 type RecordBatch struct {
@@ -57,25 +57,25 @@ type RecordHeader struct {
 
 type FeatureLevelValue struct {
 	FrameVersion int8
-	Type         RecordValueType // 12
+	Type         RecordType // 12
 	Version      int8
 	Name         string
 	FeatureLevel int16
 	TagsCount    uint64
 }
 
-type TopicValue struct {
+type TopicRecord struct {
 	FrameVersion int8
-	Type         RecordValueType // 2
+	Type         RecordType // 2
 	Version      int8
 	TopicName    string
 	TopicUUID    uuid.UUID
 	TagsCount    uint64
 }
 
-type PartitionValue struct {
+type PartitionRecord struct {
 	FrameVersion        int8
-	Type                RecordValueType // 3
+	Type                RecordType // 3
 	Version             int8
 	PartitionID         int32
 	TopicUUID           uuid.UUID
@@ -93,7 +93,7 @@ type PartitionValue struct {
 	TagsCount           uint64
 }
 
-func (pr PartitionValue) String() string {
+func (pr PartitionRecord) String() string {
 	jsonData, _ := json.MarshalIndent(pr, "", "  ")
 	return string(jsonData)
 }
@@ -175,7 +175,7 @@ func parseMetadataRecordValue(buf *bytes.Buffer) any {
 	binary.Read(buf, binary.BigEndian, &recordType)
 	binary.Read(buf, binary.BigEndian, &version)
 
-	recType := RecordValueType(recordType)
+	recType := RecordType(recordType)
 	switch recType {
 	case FEATURE_LEVEL_RECORD_TYPE:
 		value := FeatureLevelValue{
@@ -192,7 +192,7 @@ func parseMetadataRecordValue(buf *bytes.Buffer) any {
 		return value
 
 	case TOPIC_RECORD_TYPE:
-		value := TopicValue{
+		value := TopicRecord{
 			FrameVersion: frameVersion,
 			Type:         recType,
 			Version:      version,
@@ -206,7 +206,7 @@ func parseMetadataRecordValue(buf *bytes.Buffer) any {
 		return value
 
 	case PARTITION_RECORD_TYPE:
-		value := PartitionValue{
+		value := PartitionRecord{
 			FrameVersion: frameVersion,
 			Type:         recType,
 			Version:      version,
@@ -285,19 +285,23 @@ func parseRecordHeader(buf *bytes.Buffer) RecordHeader {
 	return header
 }
 
-func getTopicsAndPartitions(metadata []RecordBatch) (map[string]uuid.UUID, map[uuid.UUID]string, map[uuid.UUID][]PartitionValue) {
+func getTopicsAndPartitions(metadata []RecordBatch) (map[string]uuid.UUID, map[uuid.UUID]string, map[uuid.UUID]map[int32]PartitionRecord) {
 	topics1 := make(map[string]uuid.UUID)
 	topics2 := make(map[uuid.UUID]string)
-	partitions := make(map[uuid.UUID][]PartitionValue)
+	partitions := make(map[uuid.UUID]map[int32]PartitionRecord)
 
 	for _, batch := range metadata {
 		for _, record := range batch.Records {
 			switch value := record.Value.(type) {
-			case TopicValue:
+			case TopicRecord:
 				topics1[value.TopicName] = value.TopicUUID
 				topics2[value.TopicUUID] = value.TopicName
-			case PartitionValue:
-				partitions[value.TopicUUID] = append(partitions[value.TopicUUID], value)
+			case PartitionRecord:
+				_, exists := partitions[value.TopicUUID]
+				if !exists {
+					partitions[value.TopicUUID] = make(map[int32]PartitionRecord)
+				}
+				partitions[value.TopicUUID][value.PartitionID] = value
 			}
 		}
 	}

@@ -28,28 +28,6 @@ func (fr *FetchRequest) String() string {
 	return string(jsonData)
 }
 
-type FetchTopicReq struct {
-	TopicID    uuid.UUID
-	Partitions []FetchPartitionReq
-	Tags       []Tag
-}
-
-type FetchForgotTopicReq struct {
-	TopicID    uuid.UUID
-	Partitions []int32
-	Tags       []Tag
-}
-
-type FetchPartitionReq struct {
-	PartitionIndex     int32
-	CurrentLeaderEpoch int32
-	FetchOffset        int64
-	LastFetchedEpoch   int32
-	LogStartOffset     int64
-	PartitionMaxBytes  int32
-	Tags               []Tag
-}
-
 func parseFetchRequest(buf *bytes.Buffer) *FetchRequest {
 	var request FetchRequest
 
@@ -78,6 +56,12 @@ func parseFetchRequest(buf *bytes.Buffer) *FetchRequest {
 	return &request
 }
 
+type FetchTopicReq struct {
+	TopicID    uuid.UUID
+	Partitions []FetchPartitionReq
+	Tags       []Tag
+}
+
 func parseFetchTopicReq(buf *bytes.Buffer) FetchTopicReq {
 	var topic FetchTopicReq
 
@@ -93,10 +77,20 @@ func parseFetchTopicReq(buf *bytes.Buffer) FetchTopicReq {
 	return topic
 }
 
+type FetchPartitionReq struct {
+	PartitionID        int32
+	CurrentLeaderEpoch int32
+	FetchOffset        int64
+	LastFetchedEpoch   int32
+	LogStartOffset     int64
+	PartitionMaxBytes  int32
+	Tags               []Tag
+}
+
 func parseFetchPartitionReq(buf *bytes.Buffer) FetchPartitionReq {
 	var partition FetchPartitionReq
 
-	binary.Read(buf, binary.BigEndian, &partition.PartitionIndex)
+	binary.Read(buf, binary.BigEndian, &partition.PartitionID)
 	binary.Read(buf, binary.BigEndian, &partition.CurrentLeaderEpoch)
 	binary.Read(buf, binary.BigEndian, &partition.FetchOffset)
 	binary.Read(buf, binary.BigEndian, &partition.LastFetchedEpoch)
@@ -105,6 +99,12 @@ func parseFetchPartitionReq(buf *bytes.Buffer) FetchPartitionReq {
 
 	partition.Tags = parseTagArray(buf)
 	return partition
+}
+
+type FetchForgotTopicReq struct {
+	TopicID    uuid.UUID
+	Partitions []int32
+	Tags       []Tag
 }
 
 func parseFetchForgotTopicReq(buf *bytes.Buffer) FetchForgotTopicReq {
@@ -138,7 +138,7 @@ func (tx *AbortedTransaction) encode(buf *bytes.Buffer) {
 }
 
 type FetchParitionResponse struct {
-	PartitionIndex       int32
+	PartitionID          int32
 	ErrorCode            ErrorCode
 	HighWatermark        int64
 	LastStableOffset     int64
@@ -150,7 +150,7 @@ type FetchParitionResponse struct {
 }
 
 func (fpr *FetchParitionResponse) encode(buf *bytes.Buffer) {
-	binary.Write(buf, binary.BigEndian, fpr.PartitionIndex)
+	binary.Write(buf, binary.BigEndian, fpr.PartitionID)
 	binary.Write(buf, binary.BigEndian, fpr.ErrorCode)
 	binary.Write(buf, binary.BigEndian, fpr.HighWatermark)
 	binary.Write(buf, binary.BigEndian, fpr.LastStableOffset)
@@ -194,7 +194,7 @@ func (fr *FetchResponse) encode(buf *bytes.Buffer) {
 	encodeTags(buf, fr.Tags)
 }
 
-func createFetchResponse(correlationId int32, sessionID int32, topicsReq []FetchTopicReq) *bytes.Buffer {
+func createFetchResponse(correlationId int32, req *FetchRequest) *bytes.Buffer {
 	buf := new(bytes.Buffer)
 
 	//------ Header ------
@@ -205,16 +205,16 @@ func createFetchResponse(correlationId int32, sessionID int32, topicsReq []Fetch
 	body := FetchResponse{
 		ThrottleTimeMS: 0,
 		ErrorCode:      NONE_ERROR,
-		SessionID:      sessionID,
+		SessionID:      req.SessionID,
 	}
 
-	for _, tr := range topicsReq {
+	for _, tr := range req.Topics {
 		topicRes := FetchTopicResponse{TopicID: tr.TopicID}
 
 		for _, pr := range tr.Partitions {
-			partitionRes := FetchParitionResponse{PartitionIndex: pr.PartitionIndex}
+			partitionRes := FetchParitionResponse{PartitionID: pr.PartitionID}
 
-			topicName, exists := TOPICS2[tr.TopicID]
+			topicName, exists := TopicIDMap[tr.TopicID]
 			if !exists {
 				partitionRes.ErrorCode = UNKNOWN_TOPIC_ID
 			}
@@ -226,7 +226,7 @@ func createFetchResponse(correlationId int32, sessionID int32, topicsReq []Fetch
 			// partitionRes.PreferredReadReplica = 0
 
 			if exists {
-				logDir := fmt.Sprintf("/tmp/kraft-combined-logs/%s-%d", topicName, pr.PartitionIndex)
+				logDir := fmt.Sprintf("/tmp/kraft-combined-logs/%s-%d", topicName, pr.PartitionID)
 				logFilepath := logDir + "/00000000000000000000.log"
 				partitionRes.Records, _ = os.ReadFile(logFilepath)
 				// fmt.Print(hex.Dump(recordBytes))

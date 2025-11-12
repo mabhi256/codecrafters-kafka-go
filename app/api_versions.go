@@ -63,16 +63,16 @@ func (ar *ApiVersionsResponse) encode(buf *bytes.Buffer) {
 	encodeTags(buf, ar.Tags)
 }
 
-func createApiVersionResponse(correlationId int32, apiVersion int16) *bytes.Buffer {
+func createApiVersionResponse(req *RequestHeader) *bytes.Buffer {
 	buf := new(bytes.Buffer)
 
 	//------ Header ------
-	header := ResponseHeaderV0{CorrelationId: correlationId}
+	header := ResponseHeaderV0{CorrelationId: req.correlationID}
 	header.encode(buf)
 
 	//------ Body ------
 	var errorCode ErrorCode
-	if apiVersion > 4 {
+	if req.apiVersion > 4 {
 		errorCode = UNSUPPORTED_VERSION
 	}
 

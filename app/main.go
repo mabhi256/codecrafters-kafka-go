@@ -13,9 +13,9 @@ import (
 
 const METADATA_FILEPATH = "/tmp/kraft-combined-logs/__cluster_metadata-0/00000000000000000000.log"
 
-var TOPICS1 map[string]uuid.UUID
-var TOPICS2 map[uuid.UUID]string
-var PARTITIONS map[uuid.UUID][]PartitionValue
+var TopicNameMap map[string]uuid.UUID
+var TopicIDMap map[uuid.UUID]string
+var PartitionMap map[uuid.UUID]map[int32]PartitionRecord
 var RECORD_BATCH_BYTES []byte
 
 func main() {
@@ -49,12 +49,9 @@ func main() {
 	// ignore if metadata file not found
 	metadataBytes, err := os.ReadFile(METADATA_FILEPATH)
 	if err == nil {
-		// parser := NewParser(metadataBytes)
-		// data := parser.ParseBatch(true)
-
 		buf := bytes.NewBuffer(metadataBytes)
 		data := parseRecordBatchArray(buf, true)
-		TOPICS1, TOPICS2, PARTITIONS = getTopicsAndPartitions(data)
+		TopicNameMap, TopicIDMap, PartitionMap = getTopicsAndPartitions(data)
 
 		// fmt.Print(hex.Dump(metadataBytes))
 		// jsonData, _ := json.MarshalIndent(data, "", "  ")
@@ -102,17 +99,23 @@ func handleRequest(conn net.Conn) {
 		case API_VERSIONS_KEY:
 			reqBody := parseApiVersionsRequest(buf)
 			fmt.Println("ApiVersions Request:", *reqBody)
-			response = createApiVersionResponse(header.correlationID, header.apiVersion)
+			response = createApiVersionResponse(header)
 
 		case DESCRIBE_TOPIC_PARTITIONS_KEY:
 			reqBody := parseDescribeTopicPartitionsRequest(buf)
 			// fmt.Println("DescribeTopicPartitions Request:", *reqBody)
-			response = createDescribeTopicPartitionsResponse(header.correlationID, reqBody.Topics)
+			response = createDescribeTopicPartitionsResponse(header.correlationID, reqBody)
 
 		case FETCH_KEY:
 			reqBody := parseFetchRequest(buf)
 			// fmt.Println("Fetch Request:", reqBody)
-			response = createFetchResponse(header.correlationID, reqBody.SessionID, reqBody.Topics)
+			response = createFetchResponse(header.correlationID, reqBody)
+
+		case PRODUCE_KEY:
+			reqBody := parseProduceRequest(buf)
+			// fmt.Println(hex.Dump(requestBytes))
+			// fmt.Println("Produce Request:", reqBody)
+			response = createProduceResponse(header.correlationID, reqBody)
 		}
 
 		binary.Write(conn, binary.BigEndian, uint32(response.Len()))

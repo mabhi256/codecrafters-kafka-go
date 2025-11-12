@@ -102,7 +102,7 @@ func (pr *DescribeTopicPartitionsResponse) encode(buf *bytes.Buffer) {
 	encodeTags(buf, pr.Tags)
 }
 
-func createDescribeTopicPartitionsResponse(correlationId int32, reqTopics []string) *bytes.Buffer {
+func createDescribeTopicPartitionsResponse(correlationId int32, req *DescribeTopicPartitionsRequest) *bytes.Buffer {
 	// Build response header+buf using bytes.Buffer
 	buf := new(bytes.Buffer)
 
@@ -112,12 +112,12 @@ func createDescribeTopicPartitionsResponse(correlationId int32, reqTopics []stri
 
 	//------ Body ------
 	body := DescribeTopicPartitionsResponse{ThrottleTimeMS: 0, NextCursor: 0xff}
-	slices.Sort(reqTopics)
-	for _, topicName := range reqTopics {
+	slices.Sort(req.Topics)
+	for _, topicName := range req.Topics {
 		topic := DescribeTopicResponse{Name: topicName}
 
 		var exists bool
-		topic.ID, exists = TOPICS1[topicName]
+		topic.ID, exists = TopicNameMap[topicName]
 
 		if !exists {
 			topic.ErrorCode = UNKNOWN_TOPIC_OR_PARTITION
@@ -126,7 +126,7 @@ func createDescribeTopicPartitionsResponse(correlationId int32, reqTopics []stri
 
 		// topic.IsInternal = false
 
-		partitionMeta := PARTITIONS[topic.ID]
+		partitionMeta := PartitionMap[topic.ID]
 		for _, p := range partitionMeta {
 			partition := DescribePartitionResponse{
 				PartitionIndex: p.PartitionID,
